@@ -1,0 +1,278 @@
+"""
+ÁRBOL PARCIAL MÍNIMO DE PRIM
+==============================
+Encuentra el subconjunto de aristas de menor peso
+total que conecta todos los nodos sin ciclos.
+
+Diferencia clave con Dijkstra:
+  - Dijkstra acumula distancias desde el origen.
+  - Prim solo considera el peso de la arista
+    inmediata que une cada nodo al árbol.
+"""
+
+import heapq
+import os
+import glob
+import networkx as nx
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.patches as mpatches
+from PIL import Image
+
+# ─────────────────────────────────────────
+#  SECCIÓN 1: GRAFO DE CIUDADES (idéntico)
+# ─────────────────────────────────────────
+
+ARISTAS = [
+    ('CDMX',       'Puebla',       130),
+    ('CDMX',       'Toluca',        65),
+    ('CDMX',       'Querétaro',    220),
+    ('Querétaro',  'Guadalajara',  260),
+    ('Querétaro',  'SLP',          210),
+    ('Guadalajara','Tepic',        175),
+    ('Guadalajara','Colima',       195),
+    ('Guadalajara','Morelia',      165),
+    ('Toluca',     'Morelia',      145),
+    ('Morelia',    'Colima',       190),
+    ('Puebla',     'Oaxaca',       340),
+    ('Puebla',     'Veracruz',     300),
+    ('SLP',        'Monterrey',    430),
+]
+
+ORIGEN  = 'CDMX'   # Nodo de arranque del árbol
+OUT_DIR = "pasos_prim"
+os.makedirs(OUT_DIR, exist_ok=True)
+
+# ─────────────────────────────────────────
+#  SECCIÓN 2: CONSTRUIR GRAFO (networkx)
+# ─────────────────────────────────────────
+
+G = nx.Graph()
+G.add_weighted_edges_from(ARISTAS)
+
+POS = {
+    'Monterrey':   (4.5, 4.5),
+    'SLP':         (3.2, 3.5),
+    'Tepic':       (1.0, 3.3),
+    'Querétaro':   (3.2, 2.8),
+    'Guadalajara': (1.8, 2.5),
+    'Colima':      (1.5, 1.6),
+    'Morelia':     (2.5, 1.8),
+    'Toluca':      (3.0, 2.0),
+    'CDMX':        (3.8, 1.9),
+    'Puebla':      (4.5, 1.8),
+    'Veracruz':    (5.5, 2.1),
+    'Oaxaca':      (4.5, 0.9),
+}
+
+# ─────────────────────────────────────────
+#  SECCIÓN 3: FUNCIÓN DE DIBUJO (adaptada)
+#
+#  Ahora distingue:
+#    - aristas_mst : aristas ya confirmadas en el árbol (verde)
+#    - arista_nueva: la arista recién añadida (naranja)
+# ─────────────────────────────────────────
+
+COLOR = {
+    'normal':    '#546E7A',   # Gris    → no en árbol
+    'en_arbol':  '#42A5F5',   # Azul    → ya en el MST
+    'activo':    '#FF7043',   # Naranja → recién añadido
+    'origen':    '#FFF176',   # Amarillo→ nodo raíz
+}
+
+def dibujar(en_arbol, nodo_actual, aristas_mst, arista_nueva,
+            costo_total, paso, titulo, archivo):
+    """
+    en_arbol   : set  → nodos ya dentro del árbol
+    nodo_actual: str  → nodo que se acaba de añadir
+    aristas_mst: set  → pares (u,v) confirmados en el MST
+    arista_nueva: tuple (u,v) o None → arista recién elegida
+    costo_total: int  → suma de pesos del MST hasta ahora
+    """
+
+    fig, ax = plt.subplots(figsize=(11, 7))
+    fig.patch.set_facecolor('#1A1A2E')
+    ax.set_facecolor('#1A1A2E')
+
+    # ── Colores de nodos ──
+    colores_nodos = []
+    for n in G.nodes():
+        if n == ORIGEN:
+            colores_nodos.append(COLOR['origen'])
+        elif n == nodo_actual:
+            colores_nodos.append(COLOR['activo'])
+        elif n in en_arbol:
+            colores_nodos.append(COLOR['en_arbol'])
+        else:
+            colores_nodos.append(COLOR['normal'])
+
+    # ── Colores y anchos de aristas ──
+    colores_aristas = []
+    anchos_aristas  = []
+    for u, v in G.edges():
+        par = frozenset({u, v})
+        if arista_nueva and frozenset(arista_nueva) == par:
+            colores_aristas.append('#FF7043')   # naranja: recién elegida
+            anchos_aristas.append(4.0)
+        elif par in aristas_mst:
+            colores_aristas.append('#66BB6A')   # verde: ya en el MST
+            anchos_aristas.append(3.0)
+        else:
+            colores_aristas.append('#37474F')   # gris: descartada/pendiente
+            anchos_aristas.append(0.8)
+
+    # ── Etiquetas de nodos: nombre solamente ──
+    labels = {n: n for n in G.nodes()}
+
+    # ── Dibujar ──
+    nx.draw_networkx_nodes(G, POS, node_color=colores_nodos,
+                           node_size=1200, ax=ax)
+    nx.draw_networkx_edges(G, POS, edge_color=colores_aristas,
+                           width=anchos_aristas, ax=ax)
+    nx.draw_networkx_labels(G, POS, labels, font_size=8,
+                            font_color='white', font_weight='bold', ax=ax)
+
+    # Pesos en todas las aristas
+    pesos = {(u, v): d['weight'] for u, v, d in G.edges(data=True)}
+    nx.draw_networkx_edge_labels(G, POS, pesos,
+                                 font_color='#FFD54F', font_size=7, ax=ax)
+
+    # Contador de costo total en esquina
+    ax.text(0.98, 0.04, f"Costo MST: {costo_total} km",
+            transform=ax.transAxes, ha='right', va='bottom',
+            color='#A5D6A7', fontsize=10, fontweight='bold',
+            bbox=dict(boxstyle='round,pad=0.4', facecolor='#0F3460',
+                      edgecolor='#66BB6A', linewidth=0.8))
+
+    # Leyenda
+    leyenda = [
+        mpatches.Patch(color=COLOR['origen'],   label=f'Raíz ({ORIGEN})'),
+        mpatches.Patch(color=COLOR['normal'],   label='Fuera del árbol'),
+        mpatches.Patch(color=COLOR['activo'],   label='Recién añadido'),
+        mpatches.Patch(color=COLOR['en_arbol'], label='En el MST'),
+        mpatches.Patch(color='#66BB6A',         label='Arista MST'),
+        mpatches.Patch(color='#FF7043',         label='Arista nueva'),
+    ]
+    ax.legend(handles=leyenda, loc='lower left',
+              facecolor='#0F3460', labelcolor='white', fontsize=8)
+
+    ax.set_title(f"Paso {paso}: {titulo}", color='white', fontsize=12, pad=14)
+    ax.axis('off')
+    plt.tight_layout()
+    plt.savefig(archivo, dpi=130, bbox_inches='tight',
+                facecolor=fig.get_facecolor())
+    plt.close()
+
+# ─────────────────────────────────────────
+#  SECCIÓN 4: ALGORITMO DE PRIM
+#
+#  Diferencia fundamental con Dijkstra:
+#    Dijkstra → cola guarda (dist_ACUMULADA, nodo)
+#    Prim     → cola guarda (peso_ARISTA,    nodo, nodo_padre)
+#
+#  En Prim nunca sumamos distancias: solo nos interesa
+#  cuánto cuesta la arista que "jala" al nodo hacia el árbol.
+# ─────────────────────────────────────────
+
+def prim_visual(G, origen):
+
+    adj = {n: [] for n in G.nodes()}
+    for u, v, d in G.edges(data=True):
+        adj[u].append((v, d['weight']))
+        adj[v].append((u, d['weight']))
+
+    # Estado inicial
+    en_arbol    = set()           # Nodos ya dentro del MST
+    aristas_mst = set()           # Aristas confirmadas (frozenset)
+    costo_total = 0
+    num_paso    = 0
+
+    # Cola: (peso_arista, nodo_destino, nodo_origen_en_arbol)
+    # Arrancamos desde 'origen' con peso 0 y sin padre
+    cola = [(0, origen, None)]
+
+    # Frame inicial
+    dibujar(en_arbol, None, aristas_mst, None,
+            0, 0, f"Estado inicial — raíz: '{origen}'",
+            f"{OUT_DIR}/paso_00.png")
+
+    print(f"\n{'='*58}")
+    print(f"  PRIM · MST · ciudades de México · raíz: {origen}")
+    print(f"{'='*58}")
+
+    while cola:
+
+        # Extraer la arista de menor peso que conecta al árbol
+        peso, nodo, padre = heapq.heappop(cola)
+
+        # Si el nodo ya está en el árbol, ignorar (arista obsoleta)
+        if nodo in en_arbol:
+            continue
+
+        # ── Añadir nodo al árbol ──
+        en_arbol.add(nodo)
+        num_paso += 1
+
+        if padre is not None:
+            aristas_mst.add(frozenset({padre, nodo}))
+            costo_total += peso
+            arista_nueva = (padre, nodo)
+            print(f"\n  Paso {num_paso}: añadir '{nodo}'  "
+                  f"← arista {padre}─{nodo} ({peso} km)  "
+                  f"| costo acumulado: {costo_total} km")
+        else:
+            arista_nueva = None
+            print(f"\n  Paso {num_paso}: nodo raíz '{nodo}'")
+
+        # ── Explorar vecinos y ofrecer aristas al heap ──
+        for vecino, w in adj[nodo]:
+            if vecino not in en_arbol:
+                # Solo empujamos el PESO de la arista, no una suma acumulada
+                heapq.heappush(cola, (w, vecino, nodo))
+                print(f"    → ofreciendo arista {nodo}─{vecino} ({w} km)")
+
+        # Captura del estado actual
+        dibujar(en_arbol, nodo, aristas_mst, arista_nueva,
+                costo_total, num_paso,
+                f"Añadido '{nodo}'  |  arista: "
+                f"{f'{padre}─{nodo} ({peso} km)' if padre else 'raíz'}",
+                f"{OUT_DIR}/paso_{num_paso:02d}.png")
+
+    return aristas_mst, costo_total
+
+# ─────────────────────────────────────────
+#  SECCIÓN 5: EJECUCIÓN Y FRAME FINAL
+# ─────────────────────────────────────────
+
+aristas_mst, costo_total = prim_visual(G, ORIGEN)
+
+print(f"\n{'='*58}")
+print(f"  MST COMPLETO — costo total: {costo_total} km")
+print(f"{'='*58}")
+print("  Aristas del árbol:")
+for par in aristas_mst:
+    u, v = tuple(par)
+    peso = G[u][v]['weight']
+    print(f"    {u} ─ {v}  ({peso} km)")
+
+# Frame final con todo el MST en verde y sin nodo activo
+dibujar(set(G.nodes()), None, aristas_mst, None,
+        costo_total, 99,
+        f"MST completo — costo total: {costo_total} km",
+        f"{OUT_DIR}/final_mst.png")
+
+# ─────────────────────────────────────────
+#  SECCIÓN 6: EXPORTAR GIF ANIMADO
+# ─────────────────────────────────────────
+
+def exportar_gif(frames_dir, out_path):
+    pasos   = sorted(glob.glob(f"{frames_dir}/paso_*.png"))
+    finales = sorted(glob.glob(f"{frames_dir}/final_*.png"))
+    frames  = [Image.open(f).convert('RGB') for f in pasos + finales]
+    durs    = [1000] * len(pasos) + [3000] * len(finales)
+    frames[0].save(out_path, save_all=True, append_images=frames[1:],
+                   duration=durs, loop=0, optimize=False)
+    print(f"\n  GIF guardado → {out_path}  ({os.path.getsize(out_path)//1024} KB)")
+
+exportar_gif(OUT_DIR, "prim_mexico.gif")
