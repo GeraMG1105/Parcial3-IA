@@ -275,4 +275,5 @@ def exportar_gif(frames_dir, out_path):
                    duration=durs, loop=0, optimize=False)
     print(f"\n  GIF guardado → {out_path}  ({os.path.getsize(out_path)//1024} KB)")
 
-exportar_gif(OUT_DIR, "prim_mexico.gif")
+GIF_PATH = os.path.join(os.path.dirname(__file__), "prim_mexico.gif")
+exportar_gif(OUT_DIR, GIF_PATH)
